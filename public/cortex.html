@@ -431,6 +431,20 @@ function revealLayerBgNodes(li){
 
 // ─── VOID-VOLUMES (gesperrte Zonen verdunkeln) ─────
 const _voidVols=[];
+// Opacity per layer-distance from current tier:
+// next-to-unlock → 0.72 (slightly visible), one beyond → 0.88, two+ beyond → 0.96
+const _VOID_BASE=0.96,_VOID_NEXT=0.55,_VOID_FAR=0.82;
+function getVoidTargetOpacity(li){
+  // li = LAYERS index (1..4)
+  // TIER_DEFS[tier].layer = the layer index unlocked at that tier
+  // Find which tier unlocks this layer
+  const unlockTier=TIER_DEFS.findIndex(td=>td.layer===li);
+  if(unlockTier<0) return _VOID_BASE;
+  const dist=unlockTier-GS.tier; // how many tiers away
+  if(dist<=1) return _VOID_NEXT;
+  if(dist===2) return _VOID_FAR;
+  return _VOID_BASE;
+}
 function buildVoidVolumes(){
   for(let i=1;i<LAYERS.length;i++){
     const L=LAYERS[i];
@@ -439,21 +453,39 @@ function buildVoidVolumes(){
     const vctx=vc.getContext('2d');
     vctx.fillStyle='#010408';vctx.fillRect(0,0,8,8);
     const vtex=new THREE.CanvasTexture(vc);
-    const mat=new THREE.SpriteMaterial({map:vtex,color:new THREE.Color(0x010408),transparent:true,opacity:.96,depthWrite:false});
+    const initOp=getVoidTargetOpacity(i);
+    const mat=new THREE.SpriteMaterial({map:vtex,color:new THREE.Color(0x010408),transparent:true,opacity:initOp,depthWrite:false});
     const spr=new THREE.Sprite(mat);
     spr.scale.set(w+2,320,1);
     spr.position.set((L.xMin+L.xMax)/2,0,0);
     spr.renderOrder=11;
-    if(!L.unlocked){gg.add(spr);_voidVols.push({spr,mat,li:i,active:true});}
-    else _voidVols.push({spr,mat,li:i,active:false});
+    if(!L.unlocked){gg.add(spr);_voidVols.push({spr,mat,li:i,active:true,targetOp:initOp});}
+    else _voidVols.push({spr,mat,li:i,active:false,targetOp:0});
   }
+}
+// Call after each tier advance to smoothly update void opacities
+function updateVoidOpacities(){
+  _voidVols.forEach(vv=>{
+    if(!vv.active) return;
+    const newTarget=getVoidTargetOpacity(vv.li);
+    if(newTarget===vv.targetOp) return;
+    vv.targetOp=newTarget;
+    const startOp=vv.mat.opacity;
+    const st=Date.now();
+    const anim=()=>{
+      const t=Math.min((Date.now()-st)/1200,1);
+      vv.mat.opacity=startOp+(newTarget-startOp)*t;
+      if(t<1)requestAnimationFrame(anim);
+    };anim();
+  });
 }
 function removeVoidVolume(li){
   const vv=_voidVols[li-1];if(!vv||!vv.active)return;
   vv.active=false;
   const st=Date.now();
+  const startOp=vv.mat.opacity;
   const dissolve=()=>{const t=Math.min((Date.now()-st)/1400,1);
-    vv.mat.opacity=.96*(1-t*t*t);
+    vv.mat.opacity=startOp*(1-t*t*t);
     if(t<1)requestAnimationFrame(dissolve);
     else gg.remove(vv.spr);
   };dissolve();
@@ -570,6 +602,7 @@ function advanceTier(){
   if(nextTier>=3) document.getElementById('hud-res').style.display='flex';
   setTimeout(()=>showUnlockToast(td),2400);
   applyTierVisuals();
+  updateVoidOpacities();
   return true;
 }
 
